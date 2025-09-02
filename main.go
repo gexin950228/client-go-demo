@@ -58,29 +58,22 @@ func main() {
 	}
 
 	k8sSection, err := cfg.GetSection("k8s")
-	if err != nil {
+	if err != nil || k8sSection == nil {
 		fmt.Println("没有找到k8s配置")
 		fmt.Println(err.Error())
 	}
-	if k8sSection == nil {
-		fmt.Println("没有找到k8s配置")
-		return
-	}
+
 	pwd, _ := os.Getwd()
 	kubeconfig := k8sSection.Key("configFile").String()
 	kubeconfig, _ = filepath.Abs(filepath.Join(pwd, kubeconfig))
 
-	// deploymentNames := kubernetes_utils.ListDeployments(kubeconfig, "kube-system")
-	// fmt.Println("Deployments in namespace 'kube-system':")
-	// for _, name := range deploymentNames {
-	// 	fmt.Println(name)
-	// }
-	podList, err := kubernetes_utils.GetPodList(kubeconfig, "nginx-deployment", "default")
+	var podList []kubernetes_utils.PodInfo
+	kubernetes_utils.PrintDeploymentPods(kubeconfig, "nginx-deployment", "default")
+	podList, err = kubernetes_utils.GetDeploymentPodsSortedByCreationTime(kubeconfig, "nginx-deployment", "default")
 	if err != nil {
 		fmt.Println(err)
 	}
-	fmt.Println("PodList in namespace 'default':")
-	for _, name := range podList {
-		fmt.Println(name)
-	}
+	earliestPod := podList[len(podList)-1]
+	fmt.Println("earliestPod:", earliestPod)
+	kubernetes_utils.DeletePodForce(kubeconfig, "default", earliestPod.Name)
 }
