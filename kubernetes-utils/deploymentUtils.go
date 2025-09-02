@@ -1,0 +1,115 @@
+package kubernetes_utils
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"gopkg.in/ini.v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
+	"net/http"
+	"os"
+	"path/filepath"
+)
+
+// GetDeploymentsByNamespace 获取指定命名空间下的所有deployment
+func GetClientSet(mainConfig, namespace string) *kubernetes.Clientset {
+	fmt.Println("mainConfig:", mainConfig)
+	cfg, err := ini.Load(mainConfig)
+	if err != nil {
+		fmt.Println("加载配置文件失败:", err)
+		fmt.Println(err)
+	}
+	k8sSection := cfg.Section("k8s")
+	k8sServer := k8sSection.Key("k8s-server").String()
+	fmt.Println("k8sServer:", k8sServer)
+	// kubeconfigPath := k8sSection.Key("configFile").String()
+	caCertPath := "config\\ca.crt"
+	kubeConfigPath := k8sSection.Key("configFile").String()
+	pwd, _ := os.Getwd()
+	kubeConfigPath = filepath.Join(pwd, kubeConfigPath)
+	caCertPath = filepath.Join(pwd, caCertPath)
+	absCa, _ := filepath.Abs(caCertPath)
+	_, err = os.Stat(kubeConfigPath)
+	if os.IsNotExist(err) {
+		fmt.Println("kubeconfig文件不存在")
+	}
+	// 加载kubeconfig
+	config, err := clientcmd.BuildConfigFromFlags("https://172.20.13.214:6443", mainConfig)
+	if err != nil {
+		fmt.Println("加载kubeconfig文件失败:", err)
+		return nil
+	}
+
+	// 创建Kubernetes客户端
+	clientset, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		fmt.Println("创建Kubernetes客户端失败:", err)
+		return nil
+	}
+	caCert, err := os.ReadFile(absCa)
+	if err != nil {
+		fmt.Println("读取CA证书失败:", err)
+		return nil
+	}
+	caCertPool := x509.NewCertPool()
+	caCertPool.AppendCertsFromPEM(caCert)
+	tlsConfig := tls.Config{
+		RootCAs: caCertPool,
+	}
+	config.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
+		return &http.Transport{
+			TLSClientConfig: &tlsConfig,
+		}
+	}
+	return clientset
+}
+
+func ListDeployments(mc, namespace string) []string {
+	clientSet := GetClientSet(mc, namespace)
+	deployments, err := clientSet.AppsV1().Deployments(namespace).List(context.TODO(), metav1.ListOptions{})
+	if err != nil {
+		fmt.Println("获取deployment列表失败:", err)
+		return nil
+	}
+
+	// 提取deployment名称
+	var deploymentNames []string
+	for _, deploy := range deployments.Items {
+		deploymentNames = append(deploymentNames, deploy.Name)
+	}
+	return deploymentNames
+}
+
+func GetPodList(mc string, deployment, namespace string) ([]string, error) {
+	// 获取 clientset
+	clientset := GetClientSet(mc, namespace)
+	if clientset == nil {
+		return nil, fmt.Errorf("failed to create kubernetes client")
+	}
+	// 获取 deployment
+	deploy, err := clientset.AppsV1().Deployments(namespace).Get(context.TODO(), deployment, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get deployment: %v", err)
+	}
+	// 获取 deployment 的标签选择器
+	labelSelector := metav1.LabelSelector{
+		MatchLabels: deploy.Spec.Selector.MatchLabels,
+	}
+	// 使用标签选择器列出 pods
+	pods, err := clientset.CoreV1().Pods(namespace).List(context.TODO(), metav1.ListOptions{
+		LabelSelector: metav1.FormatLabelSelector(&labelSelector),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list pods: %v", err)
+	}
+	// 提取 pod 名称
+	var podNames []string
+	for _, pod := range pods.Items {
+		podNames = append(podNames, pod.Name)
+	}
+
+	return podNames, nil
+}
