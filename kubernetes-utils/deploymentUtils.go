@@ -41,6 +41,11 @@ func GetClientSet(mainConfig, namespace string) *kubernetes.Clientset {
 	// kubeconfigPath := k8sSection.Key("configFile").String()
 	caCertPath := "config\\ca.crt"
 	kubeConfigPath := k8sSection.Key("configFile").String()
+	k8sServerUrl := k8sSection.Key("k8s-server").String()
+	if err != nil {
+		fmt.Println("获取apiServer失败:", err)
+		return nil
+	}
 	pwd, _ := os.Getwd()
 	kubeConfigPath = filepath.Join(pwd, kubeConfigPath)
 	caCertPath = filepath.Join(pwd, caCertPath)
@@ -50,7 +55,7 @@ func GetClientSet(mainConfig, namespace string) *kubernetes.Clientset {
 		fmt.Println("kubeconfig文件不存在")
 	}
 	// 加载kubeconfig
-	config, err := clientcmd.BuildConfigFromFlags("https://172.20.13.214:6443", mainConfig)
+	config, err := clientcmd.BuildConfigFromFlags(k8sServerUrl, mainConfig)
 	if err != nil {
 		fmt.Println("加载kubeconfig文件失败:", err)
 		return nil
@@ -217,15 +222,15 @@ func DeletePod(mc, namespace, podName string) error {
 }
 
 // DeletePodForce 强制删除指定 Pod（将优雅终止时间设置为 0）
-func DeletePodForce(mc, namespace, podName string) error {
+func DeletePodForce(mc, namespace, podName string) string {
 	clientset := GetClientSet(mc, namespace)
 	if clientset == nil {
-		return fmt.Errorf("failed to create kubernetes client")
+		return "failed to create kubernetes client"
 	}
 
 	zero := int64(0)
 	if err := clientset.CoreV1().Pods(namespace).Delete(context.TODO(), podName, metav1.DeleteOptions{GracePeriodSeconds: &zero}); err != nil {
-		return fmt.Errorf("failed to force delete pod %s/%s: %v", namespace, podName, err)
+		return fmt.Sprintf("failed to force delete pod %s/%s: %v", namespace, podName, err)
 	}
-	return nil
+	return fmt.Sprintf("成功删除pod %s/%s", namespace, podName)
 }
